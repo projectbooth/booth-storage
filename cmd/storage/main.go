@@ -55,6 +55,9 @@ func run() error {
 	// is what actually bounds how long a leaked one can outlive its lease. Runs
 	// alongside the HTTP server in this same process — no new deployment unit.
 	go seaweedfssweep.Run(ctx, seaweedfssweep.Deps{Leases: leases, Registry: registrySvc})
+	// The lease sweep only knows about mints that finished. This one finds the users an
+	// unfinished mint left behind, by asking SeaweedFS what is actually there.
+	go seaweedfssweep.RunOrphans(ctx, seaweedfssweep.Deps{Leases: leases, Registry: registrySvc})
 
 	if len(cfg.FilesystemRoots) == 0 {
 		log.Print("no filesystem roots configured; the filesystem backend kind is disabled (set BOOTH_STORAGE_FILESYSTEM_ROOTS to enable it)")

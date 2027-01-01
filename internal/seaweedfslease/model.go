@@ -38,6 +38,10 @@ type Store interface {
 	// MarkSwept confirms a lease's SeaweedFS-side user and key are gone. A lease that no
 	// longer exists (already deleted some other way) is not an error.
 	MarkSwept(ctx context.Context, id string, at time.Time) error
+	// UnsweptUserNames returns which of names have a lease not yet confirmed swept,
+	// expired or not. The orphan sweep must leave those alone: a live lease is in use,
+	// and an expired one belongs to the lease sweep.
+	UnsweptUserNames(ctx context.Context, names []string) (map[string]bool, error)
 	// ActiveCount reports how many leases are neither swept nor yet expired — the
 	// sweeper's own informational "how many live leases right now" figure (ADR 0118's
 	// "metric for outstanding users").

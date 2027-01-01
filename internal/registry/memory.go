@@ -51,6 +51,22 @@ func (m *MemoryStore) List(_ context.Context, workspace string) ([]Record, error
 	return out, nil
 }
 
+func (m *MemoryStore) ListAll(context.Context) ([]Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Record{}
+	for _, r := range m.recs {
+		out = append(out, clone(r))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Workspace != out[j].Workspace {
+			return out[i].Workspace < out[j].Workspace
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
 func (m *MemoryStore) Update(_ context.Context, r Record) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

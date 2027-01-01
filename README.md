@@ -143,6 +143,23 @@ POST /api/admin/backends
 Repeat with `"bucket": "spark"` for the Spark-runs backend. The bucket itself must already exist
 in SeaweedFS — this module never creates buckets.
 
+**Cleanup of minted users.** Every scoped credential is a SeaweedFS IAM user named `booth-<uuid>`.
+Two background sweeps remove them: one deletes users whose recorded lease has expired (every
+minute), the other deletes `booth-<uuid>` users that have no open lease and have been visible for at
+least 15 minutes (every 5 minutes, at most 50 per pass). The second logs one line per server:
+
+```
+audit: seaweedfs iam users backend=home/seaweedfs-lake booth_users=3 other_users=1 leased=3 in_grace=0 orphans=0 deleted=0 failed=0
+```
+
+`booth_users` should stay close to `leased`. A steady climb means credentials are leaking; `WARN:`
+lines name each user that could not be removed. SeaweedFS's IAM API does not report the size of
+`/etc/iam/policies.json`, so watch that on the SeaweedFS side.
+
+If two installations share one SeaweedFS server, keep booth-core's `credentialBroker.maxTTL` below
+15 minutes on both: neither can see the other's leases, so each relies on the other's credentials
+having expired by then.
+
 **How the admin credential actually reaches this module (ADR 0039):** there is no Secret this
 module reads from another namespace, and nothing to copy between namespaces at the Kubernetes
 level — its service account can only `get/create/update/delete` Secrets in **its own** namespace

@@ -28,11 +28,11 @@ const DefaultInterval = time.Minute
 // forever and starve the next poll; the next cycle picks up whatever's left.
 const batchSize = 200
 
-// Deps is what the sweeper needs.
+// Deps is what both sweeps need.
 type Deps struct {
 	Leases   seaweedfslease.Store
 	Registry *registry.Service
-	// Interval defaults to DefaultInterval when zero.
+	// Interval is the lease sweep's; defaults to DefaultInterval when zero.
 	Interval time.Duration
 	// Now is overridden in tests; defaults to time.Now.
 	Now func() time.Time

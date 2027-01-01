@@ -91,6 +91,17 @@ func runMetadataStoreTests(t *testing.T, newStore func(t *testing.T) MetadataSto
 		if fmt.Sprint(ids) != "[alpha mid zeta]" {
 			t.Errorf("acme IDs = %v, want [alpha mid zeta] (all three, ordered by ID)", ids)
 		}
+		all, err := s.ListAll(testCtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, r := range all {
+			keys = append(keys, r.Workspace+"/"+r.ID)
+		}
+		if fmt.Sprint(keys) != "[acme/alpha acme/mid acme/zeta other/alpha]" {
+			t.Errorf("ListAll = %v, want every workspace's backends in order", keys)
+		}
 		if _, err := s.Get(testCtx, "other", "zeta"); !errors.Is(err, ErrNotFound) {
 			t.Errorf("other/zeta should not exist, got %v", err)
 		}

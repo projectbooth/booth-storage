@@ -2,6 +2,7 @@ package seaweedfslease
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -52,6 +53,18 @@ func (m *MemoryStore) MarkSwept(_ context.Context, id string, at time.Time) erro
 	l.SweptAt = &at
 	m.leases[id] = l
 	return nil
+}
+
+func (m *MemoryStore) UnsweptUserNames(_ context.Context, names []string) (map[string]bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]bool{}
+	for _, l := range m.leases {
+		if l.SweptAt == nil && slices.Contains(names, l.IAMUserName) {
+			out[l.IAMUserName] = true
+		}
+	}
+	return out, nil
 }
 
 func (m *MemoryStore) ActiveCount(_ context.Context, now time.Time) (int, error) {

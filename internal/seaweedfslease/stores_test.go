@@ -114,6 +114,33 @@ func runStoreTests(t *testing.T, newStore func(t *testing.T) Store) {
 		}
 	})
 
+	t.Run("UnsweptUserNamesFindsLiveAndExpiredButNotSweptOrUnasked", func(t *testing.T) {
+		s := newStore(t)
+		now := time.Now().UTC()
+		live := sampleLease("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "acme", "lake", now.Add(time.Hour))
+		expired := sampleLease("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "other", "lake2", now.Add(-time.Minute))
+		swept := sampleLease("cccccccc-cccc-cccc-cccc-cccccccccccc", "acme", "lake", now.Add(-time.Minute))
+		unasked := sampleLease("dddddddd-dddd-dddd-dddd-dddddddddddd", "acme", "lake", now.Add(time.Hour))
+		for _, l := range []Lease{live, expired, swept, unasked} {
+			if err := s.Record(testCtx, l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.MarkSwept(testCtx, swept.ID, now); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.UnsweptUserNames(testCtx, []string{live.IAMUserName, expired.IAMUserName, swept.IAMUserName, "booth-unknown"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || !got[live.IAMUserName] || !got[expired.IAMUserName] {
+			t.Errorf("UnsweptUserNames = %v, want exactly the live and the expired-but-unswept user", got)
+		}
+		if got, err := s.UnsweptUserNames(testCtx, nil); err != nil || len(got) != 0 {
+			t.Errorf("UnsweptUserNames(nil) = %v, %v; want empty", got, err)
+		}
+	})
+
 	t.Run("Ping", func(t *testing.T) {
 		if err := newStore(t).Ping(testCtx); err != nil {
 			t.Errorf("Ping: %v", err)
