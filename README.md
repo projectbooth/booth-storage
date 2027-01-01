@@ -156,6 +156,12 @@ audit: seaweedfs iam users backend=home/seaweedfs-lake booth_users=3 other_users
 lines name each user that could not be removed. SeaweedFS's IAM API does not report the size of
 `/etc/iam/policies.json`, so watch that on the SeaweedFS side.
 
+Credentials are minted one at a time per SeaweedFS server, because SeaweedFS itself runs IAM
+changes one at a time. A request that can't start within 20 seconds gets a 503 with `Retry-After`,
+before any user is created. Both sweeps give way to waiting mints, except that a lease more than
+2 minutes past expiry takes its turn in the same queue. The queue is per pod, so keep
+`replicaCount: 1` if you rely on it.
+
 If two installations share one SeaweedFS server, keep booth-core's `credentialBroker.maxTTL` below
 15 minutes on both: neither can see the other's leases, so each relies on the other's credentials
 having expired by then.

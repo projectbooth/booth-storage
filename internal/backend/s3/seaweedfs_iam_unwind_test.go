@@ -138,7 +138,7 @@ func TestDeleteSeaweedFSIAMLease_RealServerRemovesPolicyAndUnknownKey(t *testing
 		t.Fatalf("ListSeaweedFSMintedUsers = %v, %v; want it to include %s", users, err, user)
 	}
 
-	if err := DeleteSeaweedFSIAMLease(ctx, cfg, admin, user, ""); err != nil {
+	if err := DeleteSeaweedFSIAMLease(ctx, cfg, admin, user, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := put(); err == nil {
@@ -149,7 +149,7 @@ func TestDeleteSeaweedFSIAMLease_RealServerRemovesPolicyAndUnknownKey(t *testing
 	if _, err := client.CreateUser(ctx, &iam.CreateUserInput{UserName: aws.String(user)}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = DeleteSeaweedFSIAMLease(ctx, cfg, admin, user, "") })
+	t.Cleanup(func() { _ = DeleteSeaweedFSIAMLease(ctx, cfg, admin, user, "", true) })
 	pols, err := client.ListUserPolicies(ctx, &iam.ListUserPoliciesInput{UserName: aws.String(user)})
 	if err != nil {
 		t.Fatal(err)

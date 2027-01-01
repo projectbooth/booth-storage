@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/projectbooth/booth-storage/internal/backend"
+	"github.com/projectbooth/booth-storage/internal/backend/s3"
 	"github.com/projectbooth/booth-storage/internal/backend/s3/iamtest"
 	"github.com/projectbooth/booth-storage/internal/registry"
 	"github.com/projectbooth/booth-storage/internal/seaweedfslease"
@@ -159,5 +160,55 @@ func TestOrphanSweep_EachServerOnceAndOnlySeaweedFS(t *testing.T) {
 	newOrphanSweeper(Deps{Leases: seaweedfslease.NewMemoryStore(), Registry: minio.reg}).sweep(context.Background())
 	if n := minio.srv.Calls("ListUsers"); n != 0 {
 		t.Errorf("ListUsers calls on a non-seaweedfs-iam backend = %d, want 0", n)
+	}
+}
+
+// While a mint has the server, sweeps must not touch it; once it is done, the orphan goes.
+// A lease that is only just expired gives way too.
+func TestSweeps_GiveWayToMints(t *testing.T) {
+	r := newOrphanRig(t)
+	orphan, expired := mintedName(1), mintedName(2)
+	r.srv.AddUser(orphan)
+	r.srv.AddUser(expired)
+	r.lease(t, expired, r.now.Add(orphanGrace-time.Minute))
+	r.pass(t)
+	r.now = r.now.Add(orphanGrace)
+	r.passTimeout = 200 * time.Millisecond
+
+	r.srv.Hang("CreateUser")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cfg := s3.Config{Endpoint: r.srv.URL, Bucket: "lake", CredentialProvider: s3.CredentialProviderSeaweedFSIAM}
+		_, _ = cfg.MintScopedCredential(ctx, s3.Credentials{AccessKeyID: "fake-admin", SecretAccessKey: "not-a-real-secret"},
+			s3.MintRequest{Path: "t1", Access: s3.AccessRead, TTL: time.Minute, RecordLease: func(context.Context, s3.SeaweedFSLease) error { return nil }})
+	}()
+	for deadline := time.Now().Add(5 * time.Second); r.srv.Calls("CreateUser") == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the mint never started")
+		}
+	}
+
+	if res := r.pass(t); res.deleted != 0 || res.failed != 0 {
+		t.Errorf("orphan pass during a mint = %+v, want nothing attempted", res)
+	}
+	if res := sweepOnce(context.Background(), r.deps); res.deferred != 1 || res.failed != 0 || res.swept != 0 {
+		t.Errorf("lease sweep during a mint = %+v, want the lease deferred", res)
+	}
+	if n := r.srv.Calls("DeleteUser") + r.srv.Calls("DeleteUserPolicy") + r.srv.Calls("DeleteAccessKey"); n != 0 {
+		t.Errorf("%d delete calls reached the server during a mint, want 0", n)
+	}
+
+	cancel()
+	<-done
+	if res := r.pass(t); res.deleted != 1 {
+		t.Errorf("orphan pass after the mint = %+v, want the orphan deleted", res)
+	}
+	if res := sweepOnce(context.Background(), r.deps); res.swept != 1 {
+		t.Errorf("lease sweep after the mint = %+v, want the lease swept", res)
+	}
+	if got := r.srv.Users(); len(got) != 0 {
+		t.Errorf("users left = %v, want none", got)
 	}
 }

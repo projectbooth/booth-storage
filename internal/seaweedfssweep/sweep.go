@@ -28,6 +28,11 @@ const DefaultInterval = time.Minute
 // forever and starve the next poll; the next cycle picks up whatever's left.
 const batchSize = 200
 
+// overdueAfter is how long past expiry a lease's deletion keeps giving way to mints. An
+// expired key still works until it is deleted, so after this it queues like a mint does:
+// one delete per turn, which can't hold mints up for long.
+const overdueAfter = 2 * time.Minute
+
 // Deps is what both sweeps need.
 type Deps struct {
 	Leases   seaweedfslease.Store
@@ -66,8 +71,8 @@ func withDefaults(deps Deps) Deps {
 
 // cycleResult is sweepOnce's own return, for tests — production only logs it.
 type cycleResult struct {
-	swept, failed, active int
-	oldestBacklogAge      time.Duration
+	swept, failed, deferred, active int
+	oldestBacklogAge                time.Duration
 }
 
 // sweepOnce runs exactly one cycle: fail-closed (ADR 0118 ruling 3) means one lease that
@@ -92,7 +97,12 @@ func sweepOnce(ctx context.Context, deps Deps) cycleResult {
 	}
 
 	for _, lease := range pending {
-		if err := sweepLease(ctx, deps, lease); err != nil {
+		err := sweepLease(ctx, deps, lease, now.Sub(lease.ExpiresAt) > overdueAfter)
+		if errors.Is(err, s3.ErrSeaweedFSBusy) {
+			res.deferred++
+			continue
+		}
+		if err != nil {
 			res.failed++
 			log.Printf("audit: seaweedfs sweep failed lease=%s workspace=%s backend=%s user=%s: %v",
 				lease.ID, lease.Workspace, lease.BackendID, lease.IAMUserName, err)
@@ -112,15 +122,15 @@ func sweepOnce(ctx context.Context, deps Deps) cycleResult {
 		log.Printf("audit: seaweedfs sweep: counting active leases: %v", err)
 	}
 
-	log.Printf("audit: seaweedfs sweep swept=%d failed=%d outstanding=%d oldest_outstanding_age=%s",
-		res.swept, res.failed, res.active, res.oldestBacklogAge.Round(time.Second))
+	log.Printf("audit: seaweedfs sweep swept=%d failed=%d deferred=%d outstanding=%d oldest_outstanding_age=%s",
+		res.swept, res.failed, res.deferred, res.active, res.oldestBacklogAge.Round(time.Second))
 	return res
 }
 
 // sweepLease deletes one lease's SeaweedFS IAM user and access key. A backend that no
 // longer exists, or was reconfigured to a different kind, has nothing left to clean up
 // on SeaweedFS's side — treated as success, same as "no such user"/"no such key".
-func sweepLease(ctx context.Context, deps Deps, lease seaweedfslease.Lease) error {
+func sweepLease(ctx context.Context, deps Deps, lease seaweedfslease.Lease, urgent bool) error {
 	rec, creds, err := deps.Registry.RawCredentials(ctx, lease.Workspace, lease.BackendID)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
@@ -137,5 +147,5 @@ func sweepLease(ctx context.Context, deps Deps, lease seaweedfslease.Lease) erro
 		return fmt.Errorf("unparseable backend config: %w", err)
 	}
 	admin := s3.Credentials{AccessKeyID: creds[s3.CredAccessKeyID], SecretAccessKey: creds[s3.CredSecretAccessKey]}
-	return s3.DeleteSeaweedFSIAMLease(ctx, cfg, admin, lease.IAMUserName, lease.AccessKeyID)
+	return s3.DeleteSeaweedFSIAMLease(ctx, cfg, admin, lease.IAMUserName, lease.AccessKeyID, urgent)
 }

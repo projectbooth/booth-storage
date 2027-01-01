@@ -79,6 +79,14 @@ func (cfg Config) mintSeaweedFSIAM(ctx context.Context, admin Credentials, req M
 		return MintedCredential{}, err
 	}
 
+	// Before anything is created: a request refused or cancelled here leaves nothing behind.
+	// The turn is held through any unwind below, which is IAM work like the rest.
+	release, err := cfg.iamQueue().wait(ctx)
+	if err != nil {
+		return MintedCredential{}, fmt.Errorf("waiting to mint: %w", err)
+	}
+	defer release()
+
 	username := "booth-" + uuid.NewString()
 	if _, err := client.CreateUser(ctx, &iam.CreateUserInput{UserName: aws.String(username)}); err != nil {
 		// A timeout here doesn't mean the user wasn't created, only that we never heard.
@@ -175,11 +183,24 @@ func deleteSeaweedFSIAMUser(ctx context.Context, client *iam.Client, username, a
 // the sweeper's own cleanup call (internal/seaweedfssweep). accessKeyID is "" for an
 // orphan, whose key was never recorded. Idempotent, since a previous sweep may have
 // deleted this lease's SeaweedFS state already and crashed before marking it swept.
-func DeleteSeaweedFSIAMLease(ctx context.Context, cfg Config, admin Credentials, iamUserName, accessKeyID string) error {
+//
+// It gives way to mints, returning ErrSeaweedFSBusy if one is running or waiting. With
+// urgent set it queues alongside them instead.
+func DeleteSeaweedFSIAMLease(ctx context.Context, cfg Config, admin Credentials, iamUserName, accessKeyID string, urgent bool) error {
 	client, err := cfg.seaweedfsIAMClient(admin)
 	if err != nil {
 		return err
 	}
+	var release func()
+	if urgent {
+		release, err = cfg.iamQueue().wait(ctx)
+	} else {
+		release, err = cfg.iamQueue().yield()
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
 	return deleteSeaweedFSIAMUser(ctx, client, iamUserName, accessKeyID)
 }
 

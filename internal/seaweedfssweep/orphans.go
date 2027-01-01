@@ -3,9 +3,9 @@ package seaweedfssweep
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/projectbooth/booth-storage/internal/backend"
@@ -26,16 +26,19 @@ const (
 	orphanGrace = 15 * time.Minute
 	// orphanBatch and orphanPassTimeout bound one pass. Each delete makes SeaweedFS
 	// rewrite its IAM files under the same lock mints need, so a large backlog is worked
-	// off over several passes instead of blocking credentials.
+	// off over several passes, and each delete waits until no mint is running or queued.
 	orphanBatch       = 50
 	orphanPassTimeout = 2 * time.Minute
+	// orphanRetry is how often a pass checks again while mints have the server busy.
+	orphanRetry = time.Second
 )
 
 // orphanSweeper finds IAM users that no lease accounts for. The lease sweep cannot: a
 // mint that fails before recording its lease leaves nothing in the lease table, so the
 // only evidence is the user itself, on the SeaweedFS side.
 type orphanSweeper struct {
-	deps Deps
+	deps        Deps
+	passTimeout time.Duration
 	// firstSeen is when this process first saw each user, per endpoint. SeaweedFS reports
 	// no creation date, so this stands in for one. It can only underestimate a user's age:
 	// a restart delays deletion by one grace period and never hastens it.
@@ -65,7 +68,7 @@ func RunOrphans(ctx context.Context, deps Deps) {
 }
 
 func newOrphanSweeper(deps Deps) *orphanSweeper {
-	return &orphanSweeper{deps: withDefaults(deps), firstSeen: map[string]map[string]time.Time{}}
+	return &orphanSweeper{deps: withDefaults(deps), passTimeout: orphanPassTimeout, firstSeen: map[string]map[string]time.Time{}}
 }
 
 // sweep runs one pass over every distinct SeaweedFS server, keyed by endpoint in the
@@ -83,7 +86,7 @@ func (s *orphanSweeper) sweep(ctx context.Context) map[string]orphanResult {
 		if rec.Kind != backend.KindS3 || json.Unmarshal(rec.Config, &cfg) != nil || cfg.CredentialProvider != s3.CredentialProviderSeaweedFSIAM {
 			continue
 		}
-		endpoint := strings.ToLower(strings.TrimRight(cfg.Endpoint, "/"))
+		endpoint := s3.SeaweedFSServer(cfg)
 		if _, done := results[endpoint]; done {
 			continue
 		}
@@ -96,7 +99,7 @@ func (s *orphanSweeper) sweep(ctx context.Context) map[string]orphanResult {
 
 // sweepServer reports ok=false if the server's users could not be listed.
 func (s *orphanSweeper) sweepServer(ctx context.Context, rec registry.Record, cfg s3.Config, endpoint string) (res orphanResult, ok bool) {
-	ctx, cancel := context.WithTimeout(ctx, orphanPassTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.passTimeout)
 	defer cancel()
 	where := rec.Workspace + "/" + rec.ID
 
@@ -153,10 +156,11 @@ func (s *orphanSweeper) sweepServer(ctx context.Context, rec registry.Record, cf
 	})
 
 	for _, u := range orphans[:min(len(orphans), orphanBatch)] {
-		if ctx.Err() != nil {
-			break
+		err := deleteWhenIdle(ctx, cfg, admin, u)
+		if errors.Is(err, s3.ErrSeaweedFSBusy) {
+			break // mints kept the server busy to the end of this pass; the rest wait for the next
 		}
-		if err := s3.DeleteSeaweedFSIAMLease(ctx, cfg, admin, u, ""); err != nil {
+		if err != nil {
 			res.failed++
 			log.Printf("WARN: seaweedfs orphan sweep failed backend=%s user=%s: %v", where, u, err)
 			continue
@@ -170,4 +174,22 @@ func (s *orphanSweeper) sweepServer(ctx context.Context, rec registry.Record, cf
 	log.Printf("audit: seaweedfs iam users backend=%s booth_users=%d other_users=%d leased=%d in_grace=%d orphans=%d deleted=%d failed=%d",
 		where, res.users, others, res.leased, res.inGrace, res.orphans, res.deleted, res.failed)
 	return res, true
+}
+
+// deleteWhenIdle deletes one orphan once no mint is running or waiting. It returns
+// ErrSeaweedFSBusy if that doesn't happen before ctx ends.
+func deleteWhenIdle(ctx context.Context, cfg s3.Config, admin s3.Credentials, user string) error {
+	for {
+		if ctx.Err() != nil {
+			return s3.ErrSeaweedFSBusy
+		}
+		err := s3.DeleteSeaweedFSIAMLease(ctx, cfg, admin, user, "", false)
+		if !errors.Is(err, s3.ErrSeaweedFSBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(orphanRetry):
+		}
+	}
 }
