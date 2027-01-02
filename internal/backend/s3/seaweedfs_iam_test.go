@@ -210,7 +210,7 @@ func TestMintScopedCredential_SeaweedFSIAM_FullLifecycle(t *testing.T) {
 
 	// Sweeper-equivalent cleanup, then confirm the user is actually gone (not just that
 	// the call returned no error): GetUser against the real admin IAM client.
-	if err := DeleteSeaweedFSIAMLease(ctx, cfg, admin, recorded.IAMUserName, recorded.AccessKeyID); err != nil {
+	if err := DeleteSeaweedFSIAMLease(ctx, cfg, admin, recorded.IAMUserName, recorded.AccessKeyID, true); err != nil {
 		t.Fatalf("DeleteSeaweedFSIAMLease: %v", err)
 	}
 	iamClient := env.iamClient(t, cfg)
@@ -219,7 +219,7 @@ func TestMintScopedCredential_SeaweedFSIAM_FullLifecycle(t *testing.T) {
 	}
 	// Idempotent: deleting an already-deleted lease (the "a previous sweep crashed
 	// before marking swept_at" case) must succeed, not error.
-	if err := DeleteSeaweedFSIAMLease(ctx, cfg, admin, recorded.IAMUserName, recorded.AccessKeyID); err != nil {
+	if err := DeleteSeaweedFSIAMLease(ctx, cfg, admin, recorded.IAMUserName, recorded.AccessKeyID, true); err != nil {
 		t.Errorf("second DeleteSeaweedFSIAMLease (already gone) = %v, want nil (idempotent)", err)
 	}
 }
@@ -272,7 +272,7 @@ func TestMintScopedCredential_SeaweedFSIAM_AllowSessionTokenMintsBareKey(t *test
 			if minted.SessionToken != "" {
 				t.Errorf("SessionToken = %q, want none — seaweedfs-iam never issues one, allowed or not", minted.SessionToken)
 			}
-			_ = DeleteSeaweedFSIAMLease(context.Background(), cfg, admin, recorded.IAMUserName, recorded.AccessKeyID)
+			_ = DeleteSeaweedFSIAMLease(context.Background(), cfg, admin, recorded.IAMUserName, recorded.AccessKeyID, true)
 		})
 	}
 }

@@ -332,6 +332,10 @@ func (s *Service) Open(ctx context.Context, workspace, id string) (backend.Backe
 	return b, nil
 }
 
+// ListAll returns every registered backend in every workspace, for this module's own
+// maintenance (internal/seaweedfssweep). Never expose it through the API.
+func (s *Service) ListAll(ctx context.Context) ([]Record, error) { return s.meta.ListAll(ctx) }
+
 // RawCredentials returns a registered backend's record together with its actual stored
 // credentials (ErrNoCredentials if none) — unlike Open, which wraps them in a backend.Backend
 // for this module's own read/write/list API. This exists for exactly one caller,

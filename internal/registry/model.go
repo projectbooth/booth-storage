@@ -93,6 +93,9 @@ type MetadataStore interface {
 	Get(ctx context.Context, workspace, id string) (Record, error)
 	// List returns every record in the workspace, ordered by ID.
 	List(ctx context.Context, workspace string) ([]Record, error)
+	// ListAll returns every record in every workspace, ordered by workspace then ID. For
+	// this module's own maintenance only; nothing user-facing may cross workspaces.
+	ListAll(ctx context.Context) ([]Record, error)
 	// Update replaces the mutable fields (DisplayName, Config, HasCredentials,
 	// CreateOnlyVerified, UpdatedAt) of an existing record, returning ErrNotFound if absent.
 	Update(ctx context.Context, r Record) error

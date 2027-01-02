@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -302,6 +303,26 @@ func TestProvider_SuccessResponseShapeAndAudit(t *testing.T) {
 	}
 	if strings.Contains(logged, "minted-secret-key") || strings.Contains(logged, "minted-access-key") {
 		t.Fatalf("audit log leaked the minted credential value: %q", logged)
+	}
+}
+
+// A full mint queue is a temporary condition, so it must be a 503 the sidecar retries, not
+// a 4xx it treats as final.
+func TestProvider_BusyIsServiceUnavailableWithRetryAfter(t *testing.T) {
+	reg := newTestRegistry(t)
+	registerS3Backend(t, reg, "acme", "lake", s3.Config{Endpoint: "http://seaweedfs.storage.svc:8333", Bucket: "lake", CredentialProvider: "seaweedfs-iam"},
+		map[string]string{s3.CredAccessKeyID: "fake-admin", s3.CredSecretAccessKey: "not-a-real-secret"})
+	h := NewHandler(Deps{Credential: testCredential, Registry: reg, Leases: seaweedfslease.NewMemoryStore(),
+		Mint: func(context.Context, s3.Config, s3.Credentials, s3.MintRequest) (s3.MintedCredential, error) {
+			return s3.MintedCredential{}, fmt.Errorf("waiting to mint: %w", s3.ErrSeaweedFSBusy)
+		}})
+	rec := doRequest(t, h, testCredential, map[string]any{
+		"kind": "s3", "access": "read", "ttlSeconds": 120,
+		"scope":     map[string]string{"backendId": "lake", "path": "ns1/t1"},
+		"requester": map[string]string{"subject": "job:7", "workspace": "acme", "role": "owner"},
+	})
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("status = %d, Retry-After = %q; want 503 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
 	}
 }
 

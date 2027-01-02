@@ -84,6 +84,24 @@ func (s *PostgresStore) MarkSwept(ctx context.Context, id string, at time.Time) 
 	return err
 }
 
+func (s *PostgresStore) UnsweptUserNames(ctx context.Context, names []string) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT iam_user_name FROM storage_seaweedfs_leases
+		WHERE swept_at IS NULL AND iam_user_name = ANY($1)`, names)
+	if err != nil {
+		return nil, err
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(found))
+	for _, n := range found {
+		out[n] = true
+	}
+	return out, nil
+}
+
 func (s *PostgresStore) ActiveCount(ctx context.Context, now time.Time) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx, `

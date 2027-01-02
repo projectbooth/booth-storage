@@ -268,6 +268,12 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "scope_not_supported", err.Error())
 			return
 		}
+		if errors.Is(err, s3.ErrSeaweedFSBusy) {
+			log.Printf("WARN: credential broker: minting for backend %s/%s: %v", req.Requester.Workspace, scope.BackendID, err)
+			w.Header().Set("Retry-After", busyRetryAfterSeconds)
+			writeError(w, http.StatusServiceUnavailable, "busy", "the backend is busy with other credential requests; try again shortly")
+			return
+		}
 		log.Printf("credential broker: minting for backend %s/%s: %v", req.Requester.Workspace, scope.BackendID, err)
 		writeError(w, http.StatusBadGateway, "mint_failed", "the backend could not be reached to mint a credential")
 		return
@@ -314,6 +320,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+// busyRetryAfterSeconds is about one mint's time on a slow server: long enough for a turn
+// to come free.
+const busyRetryAfterSeconds = "10"
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, errorBody{Error: code, Message: message})

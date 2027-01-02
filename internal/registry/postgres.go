@@ -149,7 +149,15 @@ func (s *PostgresStore) Get(ctx context.Context, workspace, id string) (Record, 
 }
 
 func (s *PostgresStore) List(ctx context.Context, workspace string) ([]Record, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+selectCols+` FROM storage_backends WHERE workspace = $1 ORDER BY id`, workspace)
+	return s.query(ctx, `SELECT `+selectCols+` FROM storage_backends WHERE workspace = $1 ORDER BY id`, workspace)
+}
+
+func (s *PostgresStore) ListAll(ctx context.Context) ([]Record, error) {
+	return s.query(ctx, `SELECT `+selectCols+` FROM storage_backends ORDER BY workspace, id`)
+}
+
+func (s *PostgresStore) query(ctx context.Context, sql string, args ...any) ([]Record, error) {
+	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
