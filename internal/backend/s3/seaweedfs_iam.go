@@ -31,8 +31,13 @@ import (
 const defaultSeaweedFSLeaseTTL = 5 * time.Minute
 
 // seaweedfsUnwindTimeout bounds undoing one failed mint. It is separate from the mint's
-// own deadline, which has usually just expired when an unwind is needed.
-const seaweedfsUnwindTimeout = 30 * time.Second
+// own deadline, which has usually just expired when an unwind is needed. A variable only so
+// tests needn't wait this long.
+var seaweedfsUnwindTimeout = 30 * time.Second
+
+// slowMintThreshold is when a mint gets its own warning: a third of booth-core's 30s
+// deadline, and well above a healthy mint, so it shows before mints start being cancelled.
+const slowMintThreshold = 10 * time.Second
 
 // seaweedfsPolicyName is the one inline policy every minted user gets.
 const seaweedfsPolicyName = "scope"
@@ -81,6 +86,7 @@ func (cfg Config) mintSeaweedFSIAM(ctx context.Context, admin Credentials, req M
 
 	// Before anything is created: a request refused or cancelled here leaves nothing behind.
 	// The turn is held through any unwind below, which is IAM work like the rest.
+	queued := time.Now()
 	release, err := cfg.iamQueue().wait(ctx)
 	if err != nil {
 		return MintedCredential{}, fmt.Errorf("waiting to mint: %w", err)
@@ -88,6 +94,29 @@ func (cfg Config) mintSeaweedFSIAM(ctx context.Context, admin Credentials, req M
 	defer release()
 
 	username := "booth-" + uuid.NewString()
+	started := time.Now()
+	minted, err := cfg.createSeaweedFSUser(ctx, client, username, req, keyPrefix)
+	logMint(cfg.Bucket, username, started.Sub(queued), time.Since(started), err)
+	return minted, err
+}
+
+// logMint writes one line per mint that got its turn, plus a warning if it was slow. took
+// covers everything done while holding the turn, so for a failed mint it includes the
+// cleanup.
+func logMint(bucket, username string, queueWait, took time.Duration, err error) {
+	result := "ok"
+	if err != nil {
+		result = "failed"
+	}
+	queueWait, took = queueWait.Round(time.Millisecond), took.Round(time.Millisecond)
+	log.Printf("INFO: seaweedfs mint bucket=%s user=%s result=%s queue_wait=%s took=%s", bucket, username, result, queueWait, took)
+	if took > slowMintThreshold {
+		log.Printf("WARN: seaweedfs mint slow bucket=%s user=%s took=%s threshold=%s", bucket, username, took, slowMintThreshold)
+	}
+}
+
+// createSeaweedFSUser does the minting itself. The caller holds the server's turn.
+func (cfg Config) createSeaweedFSUser(ctx context.Context, client *iam.Client, username string, req MintRequest, keyPrefix string) (MintedCredential, error) {
 	if _, err := client.CreateUser(ctx, &iam.CreateUserInput{UserName: aws.String(username)}); err != nil {
 		// A timeout here doesn't mean the user wasn't created, only that we never heard.
 		unwindSeaweedFSMint(ctx, client, username, "")
